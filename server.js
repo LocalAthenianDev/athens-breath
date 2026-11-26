@@ -1,7 +1,7 @@
 import express from 'express';
 import compression from 'compression';
-import { fetchSince, fetchRegistry } from './lib/ckan.js';
-import { state, ingest, setRegistry, compute } from './lib/store.js';
+import { fetchSince, fetchRegistry, fetchLastSeen } from './lib/ckan.js';
+import { state, ingest, setRegistry, compute, knownIds, coordsReady } from './lib/store.js';
 import { mockRows } from './lib/mock.js';
 
 const PORT = process.env.PORT || 3000;
@@ -28,11 +28,27 @@ async function load() {
     const rows = await fetchSince(iso(since));
     const added = ingest(rows);
     console.log(`[load] ${rows.length} εγγραφές, ${added} νέες`);
+    await refreshLastSeen();
   }
   cache.data = await compute();
   cache.at = Date.now();
   cache.lastError = null;
   console.log(`[cache] ${cache.data.meta.online}/${cache.data.meta.stations} σταθμοί, τελευταία ώρα ${cache.data.meta.latest}, ${Date.now() - started}ms`);
+}
+
+// Για σταθμούς χωρίς μετρήσεις στο παράθυρο, βρίσκουμε πότε έστειλαν τελευταία φορά.
+// Ανανεώνεται κάθε 6 ώρες, για να πιάνει και σταθμούς που ξαναγύρισαν.
+let lastSeenAt = 0;
+async function refreshLastSeen() {
+  const inWindow = new Set([...state.rows.values()].map((r) => r.sid));
+  const missing = knownIds(await coordsReady).filter((id) => !inWindow.has(id));
+  const stale = Date.now() - lastSeenAt > 6 * HOUR;
+  const todo = missing.filter((id) => stale || !state.lastSeen.has(id));
+  for (const id of todo) {
+    try { state.lastSeen.set(id, await fetchLastSeen(id)); } catch (e) { console.warn('[lastSeen]', id, e.message); }
+  }
+  if (stale) lastSeenAt = Date.now();
+  if (todo.length) console.log(`[lastSeen] ${missing.length} σταθμοί χωρίς πρόσφατα δεδομένα`);
 }
 
 function refresh() {

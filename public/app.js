@@ -27,6 +27,11 @@
   const fmt1 = (x) => (x === null || x === undefined ? '–' : Number(x).toLocaleString('el-GR', { maximumFractionDigits: x >= 100 ? 0 : 1 }));
   const tz = { timeZone: 'Europe/Athens' };
   const tAthens = (iso, o) => new Date(iso).toLocaleString('el-GR', { ...tz, ...o });
+  // «από 2 Οκτωβρίου» ή «ποτέ» για σταθμούς εκτός λειτουργίας
+  const offSince = (s, long) => (s.lastReading
+    ? tAthens(s.lastReading, long ? { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' })
+    : null);
+  const offLabel = (s) => (s.lastReading ? `Εκτός λειτουργίας από ${offSince(s)}` : 'Δεν έχει στείλει ποτέ δεδομένα');
   const hh = (h) => String(h).padStart(2, '0') + ':00';
   // Η ώρα στο dataset είναι το τέλος της ώρας μέτρησης
   const hourRange = (h) => `${hh(h)} έως ${hh((h + 1) % 24)}`;
@@ -142,7 +147,7 @@
         radius: sel ? 10 : 7, weight: sel ? 3 : 1.5, color: sel ? '#14233f' : '#ffffff',
         fillColor: col || '#9aa3b2', fillOpacity: col ? 0.95 : 0.6, dashArray: s.online ? null : '2 2',
       });
-      mk.bindTooltip(`<b>${esc(s.name)}</b>${esc(s.neighbourhood || '')}${s.online ? tipValue(m, v) : '<br>Εκτός λειτουργίας'}`, { className: 'tip', direction: 'top', offset: [0, -6] });
+      mk.bindTooltip(`<b>${esc(s.name)}</b>${esc(s.neighbourhood || '')}${s.online ? tipValue(m, v) : `<br>${offLabel(s)}`}`, { className: 'tip', direction: 'top', offset: [0, -6] });
       mk.on('click', () => go({ type: 'station', id: s.id }));
       mk.addTo(sLayer); dots[s.id] = mk;
     }
@@ -165,9 +170,20 @@
     return `<br>${METRICS[m].label} ${fmt1(v)} ${METRICS[m].unit}`;
   }
 
+  function offlineBlock(stations) {
+    const off = stations.filter((s) => !s.online)
+      .sort((a, b) => (a.lastReading || '').localeCompare(b.lastReading || ''));
+    if (!off.length) return '';
+    const rows = off.map((s) => `<li><button data-s="${s.id}"><span class="rk"><span class="offdot"></span></span><span class="nm">${esc(s.name)}<small>${esc(s.neighbourhood || '')}${s.community ? ` · ${s.community}η Κοινότητα` : ''}</small></span><span class="val off">${s.lastReading ? offSince(s) : 'ποτέ'}</span></button></li>`).join('');
+    return `<h3>Σταθμοί εκτός λειτουργίας (${off.length})</h3><p class="sub">Σταθμοί που δεν έχουν στείλει μέτρηση τις τελευταίες 6 ώρες, με την ημερομηνία της τελευταίας τους μέτρησης.</p><ol class="list">${rows}</ol>`;
+  }
   function greenToggle() {
     if (!GREEN.length) return '';
     return `<label class="gtoggle"><input type="checkbox" id="greenOn"${map.hasLayer(gLayer) ? ' checked' : ''}><span class="leaf-sw"></span>Χώροι πρασίνου (${GREEN.length})</label>`;
+  }
+  function offLegend() {
+    const n = (S.data?.stations || []).filter((s) => !s.online).length;
+    return n ? `<div class="offleg"><span class="offdot"></span>Σταθμός εκτός λειτουργίας (${n})</div>` : '';
   }
   $('#legend').addEventListener('change', (e) => {
     if (e.target.id !== 'greenOn') return;
@@ -176,7 +192,7 @@
   function renderLegend() {
     const m = S.metric; const el = $('#legend');
     if (m === 'temperature') {
-      el.innerHTML = `<div class="t">Θερμοκρασία ${esc(PERIODS[S.period])}</div><div class="ramp"></div><div class="ends"><span>5°C</span><span>20°C</span><span>35°C</span></div>` + greenToggle();
+      el.innerHTML = `<div class="t">Θερμοκρασία ${esc(PERIODS[S.period])}</div><div class="ramp"></div><div class="ends"><span>5°C</span><span>20°C</span><span>35°C</span></div>` + offLegend() + greenToggle();
       return;
     }
     const head = m === 'aqi' ? 'Ποιότητα αέρα' : `${METRICS[m].label} σε μg/m³`;
@@ -186,7 +202,7 @@
       return `<span class="it"><span class="sw" style="background:${QCOL[i]}"></span>${lab}</span>`;
     }).join('');
     el.innerHTML = `<div class="t">${head} ${esc(PERIODS[S.period])}</div><div class="row">${items}</div>` +
-      (m !== 'aqi' ? '<div class="note">Βαθμίδες του Ευρωπαϊκού Δείκτη Ποιότητας Αέρα</div>' : '') + greenToggle();
+      (m !== 'aqi' ? '<div class="note">Βαθμίδες του Ευρωπαϊκού Δείκτη Ποιότητας Αέρα</div>' : '') + offLegend() + greenToggle();
   }
 
   // ---------- πάνελ ----------
@@ -268,7 +284,8 @@
       <h3>Κοινότητες, από την πιο καθαρή${esc(unit)}</h3>
       <ol class="list">${list.map((k, i) => rankingRow(k, valueOf(k) === null ? '–' : i + 1, `data-k="${k.id}"`, `${k.online} σταθμοί`)).join('')}</ol>
       ${greenBlock(greenWithAir().filter((g) => g.station).sort((a, b) => greenRank(a) - greenRank(b)).slice(0, 5), `Πράσινο με τον πιο καθαρό αέρα ${esc(PERIODS[S.period])}`, '')}
-      ${facts(c)}${chartBlock()}`;
+      ${facts(c)}${chartBlock()}
+      ${offlineBlock(d.stations)}`;
     loadDetail('api/city');
   }
 
@@ -284,7 +301,7 @@
       ${greenBlock(greenWithAir().filter((g) => g.station && g.dk === id).sort((a, b) => greenRank(a) - greenRank(b)), `Χώροι πρασίνου της κοινότητας, από τον πιο καθαρό αέρα ${esc(PERIODS[S.period])}`, 'Τα τοπωνύμια του Δήμου δεν έχουν καταγεγραμμένο χώρο πρασίνου σε αυτή την κοινότητα.')}
       ${facts(c)}${chartBlock()}
       <h3>Σταθμοί της κοινότητας</h3>
-      <ol class="list">${sts.map((s, i) => rankingRow(s, s.online && valueOf(s) !== null ? i + 1 : '–', `data-s="${s.id}"`, s.online ? s.neighbourhood : 'Εκτός λειτουργίας')).join('')}</ol>`;
+      <ol class="list">${sts.map((s, i) => rankingRow(s, s.online && valueOf(s) !== null ? i + 1 : '–', `data-s="${s.id}"`, s.online ? s.neighbourhood : offLabel(s))).join('')}</ol>`;
     loadDetail(`api/communities/${id}`);
   }
 
@@ -300,7 +317,9 @@
     if (!s) return go({ type: 'city' });
     const k = d.communities.find((x) => x.id === s.community);
     const notes = [];
-    if (!s.online) notes.push(`<div class="notice warn">Ο σταθμός δεν έχει στείλει μέτρηση από ${tAthens(s.lastReading, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.</div>`);
+    if (!s.online) notes.push(s.lastReading
+      ? `<div class="notice warn">Ο σταθμός είναι εκτός λειτουργίας. Η τελευταία μέτρηση που έστειλε ήταν στις ${offSince(s, true)}.</div>`
+      : '<div class="notice warn">Ο σταθμός υπάρχει στο Μητρώο, αλλά δεν έχει στείλει ποτέ μετρήσεις στην πλατφόρμα ανοιχτών δεδομένων.</div>');
     if (s.pmFault) notes.push('<div class="notice warn">Ο αισθητήρας σωματιδίων δίνει τιμές που δεν στέκουν, οπότε τα PM2.5 και PM10 αυτού του σταθμού δεν χρησιμοποιούνται. Ο δείκτης βγαίνει μόνο από τα αέρια.</div>');
     const links = [];
     if (s.citizenhub) links.push(`<a href="${esc(s.citizenhub)}" target="_blank" rel="noopener">Η γειτονιά στο CitizenHub</a>`);
@@ -310,8 +329,8 @@
       <h2>${esc(s.name)}</h2>
       <p class="sub">${esc(s.neighbourhood || '')}${s.address ? ` · ${esc(s.address)}` : ''}${s.approxPosition ? ' · θέση στον χάρτη κατά προσέγγιση' : ''}</p>
       ${notes.join('')}
-      ${heroBlock(s)}${kpis(s)}
-      ${facts(s)}${chartBlock()}
+      ${s.noData ? "" : heroBlock(s) + kpis(s)}
+      ${s.noData ? '' : facts(s) + chartBlock()}
       ${nearGreen(s)}
       <div class="links">${links.join('')}</div>`;
     loadDetail(`api/stations/${id}`);
